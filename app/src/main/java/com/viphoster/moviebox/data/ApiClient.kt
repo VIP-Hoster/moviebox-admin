@@ -68,6 +68,35 @@ interface MovieBoxApi {
         @Header("Authorization") bearer: String,
         @Body body: UserProfileData
     ): ProfileResponse
+
+    @GET("/api/admin/sync/status")
+    suspend fun getAdminSyncStatus(@Header("Authorization") bearer: String): Map<String, Any?>
+
+    @GET("/api/admin/overview")
+    suspend fun getAdminOverview(@Header("Authorization") bearer: String): Map<String, Any?>
+
+    @GET("/api/admin/users")
+    suspend fun getAdminUsers(@Header("Authorization") bearer: String): Map<String, Any?>
+
+    @POST("/api/admin/invites")
+    suspend fun createAdminInvite(
+        @Header("Authorization") bearer: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): Map<String, Any?>
+
+    @POST("/api/admin/invites/{code}/adult")
+    suspend fun toggleAdminInviteAdult(
+        @Header("Authorization") bearer: String,
+        @Path("code") code: String,
+        @Body body: Map<String, Boolean>
+    ): Map<String, Any?>
+
+    @retrofit2.http.DELETE("/api/admin/invites/{code}")
+    suspend fun revokeAdminInvite(
+        @Header("Authorization") bearer: String,
+        @Path("code") code: String
+    ): Map<String, Any?>
+
 }
 
 object ApiClient {
@@ -148,33 +177,4 @@ object ApiClient {
         .addConverterFactory(GsonConverterFactory.create())
         .build()
         .create(MovieBoxApi::class.java)
-
-    @GET("/api/admin/sync/status")
-    suspend fun getAdminSyncStatus(@Header("Authorization") bearer: String): Map<String, Any?>
-
-    @GET("/api/admin/overview")
-    suspend fun getAdminOverview(@Header("Authorization") bearer: String): Map<String, Any?>
-
-    @GET("/api/admin/users")
-    suspend fun getAdminUsers(@Header("Authorization") bearer: String): Map<String, Any?>
-
-    @POST("/api/admin/invites")
-    suspend fun createAdminInvite(
-        @Header("Authorization") bearer: String,
-        @Body body: Map<String, @JvmSuppressWildcards Any>
-    ): Map<String, Any?>
-
-    @POST("/api/admin/invites/{code}/adult")
-    suspend fun toggleAdminInviteAdult(
-        @Header("Authorization") bearer: String,
-        @Path("code") code: String,
-        @Body body: Map<String, Boolean>
-    ): Map<String, Any?>
-
-    @retrofit2.http.DELETE("/api/admin/invites/{code}")
-    suspend fun revokeAdminInvite(
-        @Header("Authorization") bearer: String,
-        @Path("code") code: String
-    ): Map<String, Any?>
-
 }
