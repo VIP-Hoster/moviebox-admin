@@ -324,7 +324,7 @@ fun AdminControlApp() {
                 if (usersList.isEmpty()) {
                     item { Text("No Google-bound invite users recorded yet.", color = Color.Gray, fontSize = 12.sp) }
                 } else {
-                    items(usersList) { u: Map<String, Any?> ->
+                    items(items = usersList) { u ->
                         val email = u["email"]?.toString().orEmpty()
                         val name = u["name"]?.toString().orEmpty()
                         val label = u["label"]?.toString().orEmpty()
@@ -356,7 +356,7 @@ fun AdminControlApp() {
                 if (sessionsList.isEmpty()) {
                     item { Text("No active guest sessions right now.", color = Color.Gray, fontSize = 12.sp) }
                 } else {
-                    items(sessionsList) { s: Map<String, Any?> ->
+                    items(items = sessionsList) { s ->
                         val sLabel = s["label"]?.toString() ?: s["email"]?.toString() ?: "Session"
                         val sRole = s["role"]?.toString() ?: "guest"
                         val sCode = s["invite_code"]?.toString().orEmpty()
@@ -374,7 +374,7 @@ fun AdminControlApp() {
                     Text("Issued Invite Codes (${invitesList.size})", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
                 }
 
-                items(invitesList) { inv: Map<String, Any?> ->
+                items(items = invitesList) { inv ->
                     val code = inv["code"]?.toString().orEmpty()
                     val label = inv["label"]?.toString().orEmpty()
                     val boundEmail = inv["bound_email"]?.toString() ?: inv["email"]?.toString().orEmpty()
