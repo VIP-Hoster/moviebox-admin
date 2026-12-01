@@ -1,4 +1,5 @@
 package com.viphoster.moviebox
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 
 import android.content.ClipData
@@ -212,7 +213,8 @@ fun AdminControlApp() {
                         Spacer(Modifier.height(4.dp))
                         Text(syncMessage, color = Color.LightGray, fontSize = 11.sp)
                     }
-                }
+ var tab by remember { mutableIntStateOf(1) }
+                           }
             }
         }
 
@@ -342,13 +344,15 @@ fun AdminControlApp() {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (isPub) "Public" else "Private",
-                            color = if (isPub) Color(0xFF34D399) else Color.Gray,
+                            text = if (localPub) "Public" else "Private",
+                            color = if (localPub) Color(0xFF34D399) else Color.Gray,
                             fontSize = 12.sp
                         )
+                        var localPub by remember(item.id, isPub) { mutableStateOf(isPub) }
                         Switch(
-                            checked = isPub,
+                            checked = localPub,
                             onCheckedChange = { checked ->
+                                localPub = checked
                                 scope.launch {
                                     try {
                                         ApiClient.api.setMediaVisibility(
@@ -358,6 +362,7 @@ fun AdminControlApp() {
                                         )
                                         refreshAll(adminPass)
                                     } catch (e: Exception) {
+                                        localPub = !checked
                                         Toast.makeText(context, "Toggle failed: ${e.message}", Toast.LENGTH_SHORT).show()
                                     }
                                 }
