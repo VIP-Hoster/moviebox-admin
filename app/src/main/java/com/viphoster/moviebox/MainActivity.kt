@@ -288,7 +288,7 @@ fun AdminControlApp() {
                             checked = isPub,
                             onCheckedChange = { checked ->
                                 scope.launch {
-                                    ApiClient.setMediaVisibility(
+                                    ApiClient.api.setMediaVisibility(
                                         bearer,
                                         item.id,
                                         mapOf("public" to checked)
