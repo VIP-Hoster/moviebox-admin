@@ -1,4 +1,6 @@
 package com.viphoster.moviebox.data
+import okhttp3.dnsoverhttps.DnsOverHttps
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import retrofit2.http.Path
 import org.json.JSONObject
 import okhttp3.Request
@@ -117,10 +119,24 @@ object ApiClient {
 
             dnsCache[hostname]?.takeIf { it.isNotEmpty() }?.let { return it }
 
-            val bootstrapClient = OkHttpClient.Builder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(8, TimeUnit.SECONDS)
-                .build()
+            val bootstrapClient = run {
+        val bootstrap = OkHttpClient.Builder()
+            .connectTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+        val dns = DnsOverHttps.Builder()
+            .client(bootstrap)
+            .url("https://cloudflare-dns.com/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("1.1.1.1"),
+                InetAddress.getByName("1.0.0.1")
+            )
+            .build()
+        bootstrap.newBuilder()
+            .dns(dns)
+            .build()
+    }
 
             val dohUrls = listOf(
                 "https://1.1.1.1/dns-query?name=$hostname&type=A",
