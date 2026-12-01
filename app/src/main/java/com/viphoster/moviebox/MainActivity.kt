@@ -87,7 +87,7 @@ fun AdminControlApp() {
             val ov = ApiClient.api.getAdminOverview(bearer)
             val rawInv = ov["invites"]
             invitesList = when (rawInv) {
-                is List<*> -> rawInv.filterIsInstance>()
+                is List<*> -> rawInv.mapNotNull { it as? Map<String, Any?> }
                 is Map<*, *> -> rawInv.entries.map { (k, v) ->
                     val m = (v as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
                     if (!m.containsKey("code")) m["code"] = k.toString()
@@ -97,7 +97,7 @@ fun AdminControlApp() {
             }
             val rawSess = ov["sessions"]
             sessionsList = when (rawSess) {
-                is List<*> -> rawSess.filterIsInstance>()
+                is List<*> -> rawSess.mapNotNull { it as? Map<String, Any?> }
                 is Map<*, *> -> rawSess.entries.map { (k, v) ->
                     val m = (v as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
                     if (!m.containsKey("token")) m["token"] = k.toString()
@@ -108,7 +108,7 @@ fun AdminControlApp() {
         } catch (_: Exception) { }
         try {
             val uRes = ApiClient.api.getAdminUsers(bearer)
-            usersList = (uRes["users"] as? List<*>)?.filterIsInstance>() ?: emptyList()
+            usersList = (uRes["users"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> } ?: emptyList()
         } catch (_: Exception) { }
         loading = false
     }
