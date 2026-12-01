@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Switch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -269,11 +270,32 @@ fun AdminControlApp() {
                             Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(item.displayTitle(), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("${item.category ?: "Media"} • ${if (isPub) "Public" else "Private"}${if (is18) " • 18+" else ""}", color = Color.Gray, fontSize = 12.sp)
+                                    Text("${item.category ?: "Media"} • ${if (isPub) "Public" else "Private"}", color = Color.Gray, fontSize = 12.sp)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(selected = isPub, onClick = { scope.launch { ApiClient.api.setMediaVisibility(bearer, item.id, mapOf("public" to !isPub)); refreshAll(adminPass) } }, label = { Text(if (isPub) "Public" else "Private", fontSize = 11.sp) })
-                                    FilterChip(selected = is18, onClick = { scope.launch { ApiClient.api.setMediaAdult(bearer, item.id, mapOf("is_adult" to !is18, "adult" to !is18)); refreshAll(adminPass) } }, label = { Text("18+", fontSize = 11.sp) })
+                                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (isPub) "Public" else "Private",
+                            color = if (isPub) Color(0xFF34D399) else Color.Gray,
+                            fontSize = 12.sp
+                        )
+                        Switch(
+                            checked = isPub,
+                            onCheckedChange = { checked ->
+                                scope.launch {
+                                    ApiClient.api_setMediaVisibility(
+                                        bearer,
+                                        item.id,
+                                        mapOf("public" to checked)
+                                    )
+                                    refreshAll(adminPass)
+                                }
+                            }
+                        )
+                    }
                                 }
                             }
                         }
