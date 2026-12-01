@@ -53,10 +53,10 @@ fun AdminControlApp() {
     var passInput by remember { mutableStateOf("VIP-99206654") }
     var selectedTab by remember { mutableStateOf(0) }
 
-    var catalog by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var invitesList by remember { mutableStateOf<List>>(emptyList()) }
-    var sessionsList by remember { mutableStateOf<List>>(emptyList()) }
-    var usersList by remember { mutableStateOf<List>>(emptyList()) }
+    var catalog by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var invitesList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var sessionsList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var usersList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
 
     var loading by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
