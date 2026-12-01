@@ -339,7 +339,8 @@ fun AdminControlApp() {
                                     Text("${item.category ?: "Media"} • ${if (isPub) "Public" else "Private"}", color = Color.Gray, fontSize = 12.sp)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
+                                    var localPub by remember(item.id, isPub) { mutableStateOf(isPub) }
+                    Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -348,7 +349,6 @@ fun AdminControlApp() {
                             color = if (localPub) Color(0xFF34D399) else Color.Gray,
                             fontSize = 12.sp
                         )
-                        var localPub by remember(item.id, isPub) { mutableStateOf(isPub) }
                         Switch(
                             checked = localPub,
                             onCheckedChange = { checked ->
