@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Tab
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -286,7 +288,7 @@ fun AdminControlApp() {
                             checked = isPub,
                             onCheckedChange = { checked ->
                                 scope.launch {
-                                    ApiClient.api_setMediaVisibility(
+                                    ApiClient.setMediaVisibility(
                                         bearer,
                                         item.id,
                                         mapOf("public" to checked)
