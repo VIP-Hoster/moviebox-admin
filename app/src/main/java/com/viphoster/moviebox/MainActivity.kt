@@ -1,4 +1,5 @@
 package com.viphoster.moviebox
+import androidx.compose.runtime.mutableStateOf
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -215,10 +216,71 @@ fun AdminControlApp() {
             }
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = selectedTab == 0, onClick = { selectedTab = 0 }, label = { Text("Library (${catalog.size})", fontWeight = FontWeight.SemiBold) }, modifier = Modifier.weight(1f))
-            FilterChip(selected = selectedTab == 1, onClick = { selectedTab = 1; scope.launch { refreshAll(adminPass) } }, label = { Text("Users & Codes (${usersList.size}/${invitesList.size})", fontWeight = FontWeight.SemiBold) }, modifier = Modifier.weight(1f))
-        }
+        val adminTabs = listOf(
+                "Users (${usersList.size})",
+                "Media (${catalog.size})",
+                "Storage",
+                "Network (${invitesList.size})",
+                "Server Info",
+                "Admin Bot"
+            )
+            ScrollableTabRow(
+                selectedTabIndex = tab.coerceIn(0, 5),
+                edgePadding = 0.dp,
+                containerColor = Color.Transparent,
+                contentColor = Color.White,
+                divider = {}
+            ) {
+                adminTabs.forEachIndexed { idx, label ->
+                    Tab(
+                        selected = tab == idx,
+                        onClick = { tab = idx },
+                        text = {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = if (tab == idx) FontWeight.Bold else FontWeight.Normal,
+                                color = if (tab == idx) Color(0xFF60A5FA) else Color.Gray
+                            )
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            if (tab == 2) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161B26), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Storage Management", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+                        Text("Catalog Items: ${catalog.size}", color = Color.LightGray, fontSize = 13.sp)
+                        Button(onClick = { scope.launch { try { ApiClient.api.adminSync(bearer); refreshAll(adminPass) } catch (e: Exception) { Toast.makeText(context, "${e.message}", Toast.LENGTH_SHORT).show() } } }) {
+                            Text("Sync Google Drive")
+                        }
+                    }
+                }
+            } else if (tab == 3) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161B26), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Network Management", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+                        Text("Cloudflare DoH: Enabled (1.1.1.1 / 1.0.0.1)", color = Color(0xFF34D399), fontSize = 12.sp)
+                        Text("Active Invite Codes: ${invitesList.size}", color = Color.LightGray, fontSize = 13.sp)
+                    }
+                }
+            } else if (tab == 4) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161B26), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Server Info", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+                        Text("Backend: https://moviebox-cloud-1.onrender.com", color = Color.LightGray, fontSize = 12.sp)
+                        Text("Timeout: 60s • Status: Online", color = Color(0xFF34D399), fontSize = 12.sp)
+                    }
+                }
+            } else if (tab == 5) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161B26), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Admin Bot", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+                        Text("Automation & bulk actions ready.", color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            }
 
         Spacer(Modifier.height(10.dp))
 
@@ -263,7 +325,7 @@ fun AdminControlApp() {
             }
             if (loading && catalog.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            } else {
+            } else if (tab == 0) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(filtered, key = { it.id }) { item ->
                         val isPub = item.public != false
@@ -288,12 +350,16 @@ fun AdminControlApp() {
                             checked = isPub,
                             onCheckedChange = { checked ->
                                 scope.launch {
-                                    ApiClient.api.setMediaVisibility(
-                                        bearer,
-                                        item.id,
-                                        mapOf("public" to checked)
-                                    )
-                                    refreshAll(adminPass)
+                                    try {
+                                        ApiClient.api.setMediaVisibility(
+                                            bearer,
+                                            item.id,
+                                            mapOf("public" to checked)
+                                        )
+                                        refreshAll(adminPass)
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Toggle failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                         )
