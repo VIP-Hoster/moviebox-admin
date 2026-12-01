@@ -42,7 +42,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
 
 @Composable
 fun AdminControlApp() {
@@ -350,6 +349,8 @@ fun AdminControlApp() {
                     }
                 }
 
+        }
+
                 item {
                     Text("Active Sessions (${sessionsList.size})", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
                 }
@@ -370,6 +371,8 @@ fun AdminControlApp() {
                         }
                     }
                 }
+
+        }
 
                 item {
                     Text("Issued Invite Codes (${invitesList.size})", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
