@@ -218,7 +218,8 @@ fun AdminControlApp() {
             }
         }
 
-        val adminTabs = listOf(
+        var tab by remember { mutableIntStateOf(1) }
+            val adminTabs = listOf(
                 "Users (${usersList.size})",
                 "Media (${catalog.size})",
                 "Storage",
