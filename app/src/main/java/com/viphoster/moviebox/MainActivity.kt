@@ -1,4 +1,6 @@
 package com.viphoster.moviebox
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 
@@ -86,34 +88,45 @@ fun AdminControlApp() {
         if (pw.isBlank()) return
         loading = true
         val bearer = "Bearer $pw"
-        try { catalog = ApiClient.api.getCatalog(bearer).items } catch (_: Exception) { }
-        try {
-            val ov = ApiClient.api.getAdminOverview(bearer)
-            val rawInv = ov["invites"]
-            invitesList = when (rawInv) {
-                is List<*> -> rawInv.mapNotNull { it as? Map<String, Any?> }
-                is Map<*, *> -> rawInv.entries.map { (k, v) ->
-                    val m = (v as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
-                    if (!m.containsKey("code")) m["code"] = k.toString()
-                    m
-                }
-                else -> emptyList()
+        coroutineScope {
+            val catJob = async {
+                try { catalog = ApiClient.api.getCatalog(bearer).items } catch (_: Exception) {}
             }
-            val rawSess = ov["sessions"]
-            sessionsList = when (rawSess) {
-                is List<*> -> rawSess.mapNotNull { it as? Map<String, Any?> }
-                is Map<*, *> -> rawSess.entries.map { (k, v) ->
-                    val m = (v as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
-                    if (!m.containsKey("token")) m["token"] = k.toString()
-                    m
-                }
-                else -> emptyList()
+            val ovJob = async {
+                try {
+                    val ov = ApiClient.api.getAdminOverview(bearer)
+                    val rawInv = ov["invites"]
+                    invitesList = when (rawInv) {
+                        is List<*> -> rawInv.mapNotNull { it as? Map<String, Any?> }
+                        is Map<*, *> -> rawInv.entries.map { (k, v) ->
+                            val m = (v as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
+                            if (!m.containsKey("code")) m["code"] = k.toString()
+                            m
+                        }
+                        else -> emptyList()
+                    }
+                    val rawSess = ov["sessions"]
+                    sessionsList = when (rawSess) {
+                        is List<*> -> rawSess.mapNotNull { it as? Map<String, Any?> }
+                        is Map<*, *> -> rawSess.entries.map { (k, v) ->
+                            val m = (v as? Map<String, Any?>)?.toMutableMap() ?: mutableMapOf()
+                            if (!m.containsKey("token")) m["token"] = k.toString()
+                            m
+                        }
+                        else -> emptyList()
+                    }
+                } catch (_: Exception) {}
             }
-        } catch (_: Exception) { }
-        try {
-            val uRes = ApiClient.api.getAdminUsers(bearer)
-            usersList = (uRes["users"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> } ?: emptyList()
-        } catch (_: Exception) { }
+            val usersJob = async {
+                try {
+                    val uRes = ApiClient.api.getAdminUsers(bearer)
+                    usersList = (uRes["users"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> } ?: emptyList()
+                } catch (_: Exception) {}
+            }
+            catJob.await()
+            ovJob.await()
+            usersJob.await()
+        }
         loading = false
     }
 
