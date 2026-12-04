@@ -324,14 +324,12 @@ fun AdminControlApp() {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
                             Text(user.username, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text("Used ${String.format("%.1f", user.usedGb)} GB of ${user.quotaGb.toInt()} GB", fontSize = 12.sp, color = TextMuted)
                         }
                         TextButton(onClick = { editingUser = null }) { Text("Done") }
                     }
                     val updateU: (UserPermState) -> Unit = { u -> editingUser = u; userStates = userStates.map { if (it.id == u.id) u else it }; toast("Updated ${u.username}") }
                     PermToggleRow("Public media access", user.publicMedia) { updateU(user.copy(publicMedia = it)) }
                     PermToggleRow("Private media access", user.privateMedia) { updateU(user.copy(privateMedia = it)) }
-                    PermToggleRow("Offline downloads", user.downloads) { updateU(user.copy(downloads = it)) }
                     PermToggleRow("Request bot access", user.botAccess) { updateU(user.copy(botAccess = it)) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Plan", fontSize = 14.sp)
@@ -341,8 +339,6 @@ fun AdminControlApp() {
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Storage quota", fontSize = 14.sp); Text("${user.quotaGb.toInt()} GB", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
-                    Slider(value = user.quotaGb, onValueChange = { updateU(user.copy(quotaGb = it)) }, valueRange = 1f..50f)
                     Button(
                         onClick = { updateU(user.copy(suspended = !user.suspended)) },
                         colors = ButtonDefaults.buttonColors(containerColor = if (user.suspended) AccentBlue else RedErr.copy(alpha = 0.2f), contentColor = if (user.suspended) Color.White else RedErr),
