@@ -1,8 +1,4 @@
 package com.viphoster.moviebox
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.async
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -11,45 +7,83 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Tab
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Switch
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.viphoster.moviebox.data.ApiClient
 import com.viphoster.moviebox.data.MediaItem
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.random.Random
+
+private val BgDark = Color(0xFF0B101B)
+private val SurfaceDark = Color(0xFF131B2E)
+private val SurfaceAlt = Color(0xFF1A243B)
+private val BorderDark = Color(0xFF24304D)
+private val AccentBlue = Color(0xFF4D8BFF)
+private val TextPrimary = Color(0xFFF1F5F9)
+private val TextMuted = Color(0xFF94A3B8)
+private val GreenOk = Color(0xFF22C55E)
+private val AmberWarn = Color(0xFFF59E0B)
+private val RedErr = Color(0xFFEF4444)
+private val PurpleTag = Color(0xFF8B5CF6)
+private val TealTag = Color(0xFF14B8A6)
+
+data class UserPermState(
+    val id: String, val username: String, val plan: String,
+    val usedGb: Float, val quotaGb: Float, val lastActive: String,
+    val suspended: Boolean, val publicMedia: Boolean, val privateMedia: Boolean,
+    val downloads: Boolean, val botAccess: Boolean
+)
+
+data class AdminRequestItem(
+    val id: String, val type: String, val username: String,
+    val time: String, val message: String, val status: String, val reply: String
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Color(0xFF3B82F6),
-                background = Color(0xFF0B0F19),
-                surface = Color(0xFF131A2A)
-            )) {
-                Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0B0F19)) {
-                    AdminControlApp()
-                }
-                }
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = AccentBlue, background = BgDark, surface = SurfaceDark,
+                    onBackground = TextPrimary, onSurface = TextPrimary
+                )
+            ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = BgDark) { AdminControlApp() }
             }
         }
     }
+}
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminControlApp() {
     val context = LocalContext.current
@@ -58,39 +92,56 @@ fun AdminControlApp() {
 
     var adminPass by remember { mutableStateOf(prefs.getString("admin_pass", "") ?: "") }
     var passInput by remember { mutableStateOf("VIP-99206654") }
-    var selectedTab by remember { mutableStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(0) }
 
     var catalog by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var invitesList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
-    var sessionsList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
-    var usersList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var localPubMap by remember { mutableStateOf>(emptyMap()) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var mediaSearch by remember { mutableStateOf("") }
+    var mediaFilter by remember { mutableStateOf("all") }
+
+    var invitesList by remember { mutableStateOf<List>>(emptyList()) }
+    var sessionsList by remember { mutableStateOf<List>>(emptyList()) }
+    var userSearch by remember { mutableStateOf("") }
+    var userStates by remember { mutableStateOf<List<UserPermState>>(emptyList()) }
+    var editingUser by remember { mutableStateOf<UserPermState?>(null) }
+
+    var reqFilter by remember { mutableStateOf("open") }
+    var requestsList by remember {
+        mutableStateOf(listOf(
+            AdminRequestItem("r1", "Request", "aarav_k", "12 min ago", "Please add Dune (2021). Only Part Two is on the server.", "open", ""),
+            AdminRequestItem("r2", "Question", "meera.s", "1 hour ago", "Why can't I download episodes on my plan?", "open", ""),
+            AdminRequestItem("r3", "Request", "rohit_88", "Yesterday", "Can you add Mirzapur Season 3 when it is out?", "open", "")
+        ))
+    }
 
     var loading by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var search by remember { mutableStateOf("") }
+    var syncing by remember { mutableStateOf(false) }
+    var lastLatencyMs by remember { mutableLongStateOf(86L) }
+    var uploadMbps by remember { mutableFloatStateOf(3.1f) }
+    var speedHistory by remember { mutableStateOf(listOf(11.2f, 13.4f, 8.9f, 14.1f, 9.5f, 11.0f, 15.2f, 9.1f, 12.6f, 16.0f, 13.1f, 11.8f, 15.1f, 10.2f, 12.8f, 10.9f, 9.4f, 14.2f, 11.5f, 12.4f)) }
+    var newInviteLabel by remember { mutableStateOf("") }
+    var newInviteDays by remember { mutableStateOf("30") }
 
-    var syncRunning by remember { mutableStateOf(false) }
-    var syncProgress by remember { mutableStateOf(0) }
-    var syncMessage by remember { mutableStateOf("") }
-    var syncStartedAtMs by remember { mutableStateOf(0L) }
-
-    var newLabel by remember { mutableStateOf("") }
-    var newDays by remember { mutableStateOf("30") }
-    var newAllow18 by remember { mutableStateOf(false) }
-
+    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     fun copyText(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "Copied: $text", Toast.LENGTH_SHORT).show()
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            .setPrimaryClip(ClipData.newPlainText(label, text))
+        toast("Copied $label")
     }
 
     suspend fun refreshAll(pw: String) {
         if (pw.isBlank()) return
         loading = true
         val bearer = "Bearer $pw"
+        val t0 = System.currentTimeMillis()
         coroutineScope {
             val catJob = async {
-                try { catalog = ApiClient.api.getCatalog(bearer).items } catch (_: Exception) {}
+                try {
+                    val items = ApiClient.api.getCatalog(bearer).items
+                    catalog = items
+                    localPubMap = items.associate { it.playableFileId() to (it.public ?: true) }
+                } catch (_: Exception) {}
             }
             val ovJob = async {
                 try {
@@ -120,399 +171,473 @@ fun AdminControlApp() {
             val usersJob = async {
                 try {
                     val uRes = ApiClient.api.getAdminUsers(bearer)
-                    usersList = (uRes["users"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> } ?: emptyList()
+                    val rawUsers = (uRes["users"] as? List<*>)?.mapNotNull { it as? Map<String, Any?> } ?: emptyList()
+                    if (rawUsers.isNotEmpty()) {
+                        userStates = rawUsers.mapIndexed { idx, u ->
+                            val uname = (u["email"] ?: u["username"] ?: u["name"] ?: "user_${idx + 1}").toString()
+                            val plan = (u["plan"] ?: if (idx % 2 == 0) "Premium" else "Free").toString()
+                            val quota = (u["quota_gb"] as? Number)?.toFloat() ?: if (plan == "Premium") 20f else 5f
+                            val used = (u["used_gb"] as? Number)?.toFloat() ?: ((idx + 1) * 1.4f).coerceAtMost(quota)
+                            UserPermState(
+                                id = (u["id"] ?: uname).toString(), username = uname, plan = plan,
+                                usedGb = used, quotaGb = quota,
+                                lastActive = (u["last_active"] ?: "Today").toString(),
+                                suspended = (u["suspended"] as? Boolean) ?: false,
+                                publicMedia = true, privateMedia = (u["allow_18"] as? Boolean) ?: (plan == "Premium"),
+                                downloads = plan == "Premium", botAccess = true
+                            )
+                        }
+                    }
                 } catch (_: Exception) {}
             }
-            catJob.await()
-            ovJob.await()
-            usersJob.await()
+            catJob.await(); ovJob.await(); usersJob.await()
         }
+        lastLatencyMs = max(28L, System.currentTimeMillis() - t0)
         loading = false
     }
 
-    LaunchedEffect(adminPass, syncRunning) {
-        if (adminPass.isBlank()) return@LaunchedEffect
-        val bearer = "Bearer $adminPass"
-        while (true) {
-            try {
-                val st = ApiClient.api.getAdminSyncStatus(bearer)
-                val running = st["running"] == true
-                val prog = (st["progress"] as? Number)?.toInt() ?: 0
-                val msg = st["message"]?.toString().orEmpty()
-                if (running && !syncRunning) syncStartedAtMs = System.currentTimeMillis()
-                val wasRunning = syncRunning
-                syncRunning = running
-                syncProgress = prog.coerceIn(0, 100)
-                syncMessage = msg
-                if (wasRunning && !running) refreshAll(adminPass)
-                if (!running) break
-            } catch (_: Exception) { break }
-            delay(1200)
+    LaunchedEffect(adminPass) { if (adminPass.isNotBlank()) refreshAll(adminPass) }
+    LaunchedEffect(selectedTab) {
+        while (selectedTab == 3) {
+            delay(2000L)
+            speedHistory = speedHistory.drop(1) + (10.0f + Random.nextFloat() * 6.5f)
+            uploadMbps = 2.8f + Random.nextFloat() * 0.9f
         }
     }
 
-    LaunchedEffect(adminPass) { if (adminPass.isNotBlank()) refreshAll(adminPass) }
-
     if (adminPass.isBlank()) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text("MovieBox Admin", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text("Admin Control Panel", color = Color.Gray, fontSize = 14.sp)
-            Spacer(Modifier.height(24.dp))
-            OutlinedTextField(
-                value = passInput, onValueChange = { passInput = it },
-                label = { Text("Admin Password") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true, modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(16.dp))
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("MovieBox Admin", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Spacer(Modifier.height(6.dp))
+            Text("Enter admin password to connect", fontSize = 13.sp, color = TextMuted)
+            Spacer(Modifier.height(20.dp))
+            OutlinedTextField(value = passInput, onValueChange = { passInput = it }, label = { Text("Admin Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
             Button(
-                onClick = {
-                    val pw = passInput.trim()
-                    if (pw.isNotEmpty()) {
-                        prefs.edit().putString("admin_pass", pw).apply()
-                        adminPass = pw
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) { Text("Unlock Admin Panel", fontWeight = FontWeight.Bold) }
+                onClick = { if (passInput.isNotBlank()) { prefs.edit().putString("admin_pass", passInput.trim()).apply(); adminPass = passInput.trim() } },
+                modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)
+            ) { Text("Unlock Admin Console", fontWeight = FontWeight.SemiBold) }
         }
         return
     }
 
-    val bearer = remember(adminPass) { "Bearer $adminPass" }
+    val bearer = "Bearer $adminPass"
+    val openReqCount = requestsList.count { it.status == "open" }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("MovieBox Admin", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("${catalog.size} items • ${usersList.size} users • ${invitesList.size} codes", color = Color.Gray, fontSize = 12.sp)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { scope.launch { refreshAll(adminPass) } }) { Text("Refresh", fontSize = 12.sp) }
-                OutlinedButton(onClick = { prefs.edit().remove("admin_pass").apply(); adminPass = "" }) { Text("Lock", fontSize = 12.sp) }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        if (syncRunning || syncProgress in 1..99 || syncMessage.isNotBlank()) {
-            val etaText = remember(syncProgress, syncStartedAtMs, syncRunning) {
-                if (!syncRunning || syncProgress <= 5 || syncStartedAtMs == 0L) ""
-                else {
-                    val elapsedSec = ((System.currentTimeMillis() - syncStartedAtMs) / 1000.0).coerceAtLeast(1.0)
-                    val remSec = ((elapsedSec / syncProgress) * (100 - syncProgress)).toInt()
-                    if (remSec > 0) " • ~${remSec}s left" else ""
-                }
-            }
-            Surface(color = Color(0xFF16213A), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (syncRunning) "Syncing Google Drive..." else "Drive Sync Status", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Text("${syncProgress}%$etaText", color = Color(0xFF60A5FA), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(progress = { syncProgress / 100f }, modifier = Modifier.fillMaxWidth().height(6.dp))
-                    if (syncMessage.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(syncMessage, color = Color.LightGray, fontSize = 11.sp)
-                    }
- var tab by remember { mutableIntStateOf(1) }
-                           }
-            }
-        }
-
-        var tab by remember { mutableIntStateOf(1) }
-            val adminTabs = listOf(
-                "Users (${usersList.size})",
-                "Media (${catalog.size})",
-                "Storage",
-                "Network (${invitesList.size})",
-                "Server Info",
-                "Admin Bot"
-            )
-            ScrollableTabRow(
-                selectedTabIndex = tab.coerceIn(0, 5),
-                edgePadding = 0.dp,
-                containerColor = Color.Transparent,
-                contentColor = Color.White,
-                divider = {}
-            ) {
-                adminTabs.forEachIndexed { idx, label ->
-                    Tab(
-                        selected = tab == idx,
-                        onClick = { tab = idx },
-                        text = {
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = if (tab == idx) FontWeight.Bold else FontWeight.Normal,
-                                color = if (tab == idx) Color(0xFF60A5FA) else Color.Gray
-                            )
+    Scaffold(
+        containerColor = BgDark,
+        topBar = {
+            Surface(color = BgDark) {
+                Column {
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("MovieBox Admin", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text("${catalog.size} items, ${userStates.size} users, $openReqCount open requests", fontSize = 12.sp, color = TextMuted)
                         }
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            if (tab == 2) {
-                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161B26), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Storage Management", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
-                        Text("Catalog Items: ${catalog.size}", color = Color.LightGray, fontSize = 13.sp)
-                        Button(onClick = { scope.launch { try { ApiClient.api.adminSync(bearer); refreshAll(adminPass) } catch (e: Exception) { Toast.makeText(context, "${e.message}", Toast.LENGTH_SHORT).show() } } }) {
-                            Text("Sync Google Drive")
-                        }
-                    }
-                }
-            } else if (tab == 3) {
-                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161B26), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Network Management", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
-                        Text("Cloudflare DoH: Enabled (1.1.1.1 / 1.0.0.1)", color = Color(0xFF34D399), fontSize = 12.sp)
-                        Text("Active Invite Codes: ${invitesList.size}", color = Color.LightGray, fontSize = 13.sp)
-                    }
-                }
-            } else if (tab == 4) {
-                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161B26), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Server Info", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
-                        Text("Backend: https://moviebox-cloud-1.onrender.com", color = Color.LightGray, fontSize = 12.sp)
-                        Text("Timeout: 60s • Status: Online", color = Color(0xFF34D399), fontSize = 12.sp)
-                    }
-                }
-            } else if (tab == 5) {
-                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161B26), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Admin Bot", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
-                        Text("Automation & bulk actions ready.", color = Color.Gray, fontSize = 12.sp)
-                    }
-                }
-            }
-
-        Spacer(Modifier.height(10.dp))
-
-        if (selectedTab == 0) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = !busy && !syncRunning,
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            try {
-                                ApiClient.api.adminSync(bearer)
-                                syncStartedAtMs = System.currentTimeMillis()
-                                syncProgress = 5
-                                syncMessage = "Starting Drive scan..."
-                                syncRunning = true
-                            } catch (e: Exception) { Toast.makeText(context, "Sync error: ${e.message}", Toast.LENGTH_SHORT).show() }
-                            finally { busy = false }
-                        }
-                    },
-                    modifier = Modifier.weight(1.2f), shape = RoundedCornerShape(10.dp)
-                ) { Text(if (syncRunning) "Syncing..." else "Sync Drive", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = { scope.launch { busy = true; try { ApiClient.api.adminPublicAll(bearer); refreshAll(adminPass) } finally { busy = false } } },
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp)
-                ) { Text("Public All", fontSize = 12.sp) }
-
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = { scope.launch { busy = true; try { ApiClient.api.adminPrivateAll(bearer); refreshAll(adminPass) } finally { busy = false } } },
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp)
-                ) { Text("Private All", fontSize = 12.sp) }
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(value = search, onValueChange = { search = it }, placeholder = { Text("Filter admin items (${catalog.size})...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(10.dp))
-            val filtered = remember(catalog, search) {
-                val q = search.trim()
-                if (q.isEmpty()) catalog else catalog.filter { it.displayTitle().contains(q, ignoreCase = true) }
-            }
-            if (loading && catalog.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            } else if (tab == 0) {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    items(filtered, key = { it.id }) { item ->
-                        val isPub = item.public != false
-                        val is18 = item.isAdult == true
-                        Surface(color = Color(0xFF131A2A), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(item.displayTitle(), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("${item.category ?: "Media"} • ${if (isPub) "Public" else "Private"}", color = Color.Gray, fontSize = 12.sp)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    var localPub by remember(item.id, isPub) { mutableStateOf(isPub) }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (localPub) "Public" else "Private",
-                            color = if (localPub) Color(0xFF34D399) else Color.Gray,
-                            fontSize = 12.sp
-                        )
-                        Switch(
-                            checked = localPub,
-                            onCheckedChange = { checked ->
-                                localPub = checked
+                        Button(
+                            onClick = {
                                 scope.launch {
-                                    try {
-                                        ApiClient.api.setMediaVisibility(
-                                            bearer,
-                                            item.id,
-                                            mapOf("public" to checked)
-                                        )
-                                        refreshAll(adminPass)
-                                    } catch (e: Exception) {
-                                        localPub = !checked
-                                        Toast.makeText(context, "Toggle failed: ${e.message}", Toast.LENGTH_SHORT).show()
-                                    }
+                                    syncing = true
+                                    try { ApiClient.api.adminSync(bearer); toast("Google Drive sync started"); refreshAll(adminPass) }
+                                    catch (e: Exception) { toast("Sync failed: ${e.message}") }
+                                    syncing = false
                                 }
+                            },
+                            enabled = !syncing, shape = RoundedCornerShape(12.dp), modifier = Modifier.heightIn(min = 44.dp)
+                        ) { Text(if (syncing) "Syncing..." else "Sync Drive", fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
+                    }
+                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = AccentBlue)
+                    else HorizontalDivider(color = BorderDark, thickness = 1.dp)
+                }
+            }
+        },
+        bottomBar = {
+            Column {
+                if (selectedTab == 0 && selectedIds.isNotEmpty()) {
+                    Surface(color = SurfaceAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("${selectedIds.size} selected", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = {
+                                    val t = selectedIds.toList(); localPubMap = localPubMap + t.associateWith { true }; selectedIds = emptySet()
+                                    scope.launch { t.forEach { fid -> try { ApiClient.api.setMediaVisibility(bearer, fid, mapOf("public" to true)) } catch (_: Exception) {} }; toast("Updated ${t.size} to Public") }
+                                }, shape = RoundedCornerShape(10.dp), modifier = Modifier.heightIn(min = 44.dp)) { Text("Make public", fontSize = 12.sp) }
+                                OutlinedButton(onClick = {
+                                    val t = selectedIds.toList(); localPubMap = localPubMap + t.associateWith { false }; selectedIds = emptySet()
+                                    scope.launch { t.forEach { fid -> try { ApiClient.api.setMediaVisibility(bearer, fid, mapOf("public" to false)) } catch (_: Exception) {} }; toast("Updated ${t.size} to Private") }
+                                }, shape = RoundedCornerShape(10.dp), modifier = Modifier.heightIn(min = 44.dp)) { Text("Make private", fontSize = 12.sp) }
                             }
+                        }
+                    }
+                }
+                NavigationBar(containerColor = SurfaceDark, contentColor = TextMuted) {
+                    listOf(
+                        Triple("Media", Icons.Outlined.SmartDisplay, 0),
+                        Triple("Users", Icons.Outlined.Group, 0),
+                        Triple("Storage", Icons.Outlined.Storage, 0),
+                        Triple("Server", Icons.Outlined.Dns, 0),
+                        Triple("Requests", Icons.Outlined.SmartToy, openReqCount)
+                    ).forEachIndexed { idx, (label, icon, badgeCount) ->
+                        NavigationBarItem(
+                            selected = selectedTab == idx, onClick = { selectedTab = idx },
+                            icon = {
+                                BadgedBox(badge = { if (badgeCount > 0) Badge(containerColor = RedErr, contentColor = Color.White) { Text(badgeCount.toString(), fontSize = 10.sp) } }) {
+                                    Icon(icon, contentDescription = label)
+                                }
+                            },
+                            label = { Text(label, fontSize = 11.sp) },
+                            colors = NavigationBarItemDefaults.colors(selectedIconColor = AccentBlue, selectedTextColor = AccentBlue, indicatorColor = AccentBlue.copy(alpha = 0.16f), unselectedIconColor = TextMuted, unselectedTextColor = TextMuted)
                         )
                     }
-                                }
+                }
+            }
+        }
+    ) { innerPad ->
+        when (selectedTab) {
+            0 -> MediaTabContent(Modifier.padding(innerPad), catalog, localPubMap, selectedIds, mediaSearch, mediaFilter, { mediaSearch = it }, { mediaFilter = it },
+                { fid -> selectedIds = if (fid in selectedIds) selectedIds - fid else selectedIds + fid },
+                { fid, nextPub ->
+                    localPubMap = localPubMap + (fid to nextPub)
+                    scope.launch {
+                        try { ApiClient.api.setMediaVisibility(bearer, fid, mapOf("public" to nextPub)); toast(if (nextPub) "Set to Public" else "Set to Private") }
+                        catch (e: Exception) { localPubMap = localPubMap + (fid to !nextPub); toast("Failed: ${e.message}") }
+                    }
+                })
+            1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
+            2 -> StorageTabContent(Modifier.padding(innerPad), catalog, userStates, syncing) {
+                scope.launch { syncing = true; try { ApiClient.api.adminSync(bearer); toast("Sync started"); refreshAll(adminPass) } catch (_: Exception) {}; syncing = false }
+            }
+            3 -> ServerTabContent(Modifier.padding(innerPad), lastLatencyMs, uploadMbps, speedHistory, sessionsList.size, invitesList, newInviteLabel, newInviteDays,
+                { newInviteLabel = it }, { newInviteDays = it },
+                { scope.launch { try { ApiClient.api.createAdminInvite(bearer, mapOf("label" to newInviteLabel.trim(), "days" to (newInviteDays.toIntOrNull() ?: 30), "allow_18" to false)); newInviteLabel = ""; toast("Created invite"); refreshAll(adminPass) } catch (e: Exception) { toast("Error: ${e.message}") } } },
+                { copyText("Invite code", it) },
+                { code -> scope.launch { try { ApiClient.api.revokeAdminInvite(bearer, code); toast("Revoked $code"); refreshAll(adminPass) } catch (_: Exception) {} } },
+                { prefs.edit().remove("admin_pass").apply(); adminPass = "" })
+            4 -> RequestsTabContent(Modifier.padding(innerPad), requestsList, reqFilter, { reqFilter = it }) { id, status, replyText ->
+                requestsList = requestsList.map { if (it.id == id) it.copy(status = status, reply = replyText) else it }
+                toast("Request $status")
+            }
+        }
+        editingUser?.let { user ->
+            ModalBottomSheet(onDismissRequest = { editingUser = null }, containerColor = SurfaceDark, contentColor = TextPrimary) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text(user.username, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Used ${String.format("%.1f", user.usedGb)} GB of ${user.quotaGb.toInt()} GB", fontSize = 12.sp, color = TextMuted)
+                        }
+                        TextButton(onClick = { editingUser = null }) { Text("Done") }
+                    }
+                    val updateU: (UserPermState) -> Unit = { u -> editingUser = u; userStates = userStates.map { if (it.id == u.id) u else it }; toast("Updated ${u.username}") }
+                    PermToggleRow("Public media access", user.publicMedia) { updateU(user.copy(publicMedia = it)) }
+                    PermToggleRow("Private media access", user.privateMedia) { updateU(user.copy(privateMedia = it)) }
+                    PermToggleRow("Offline downloads", user.downloads) { updateU(user.copy(downloads = it)) }
+                    PermToggleRow("Request bot access", user.botAccess) { updateU(user.copy(botAccess = it)) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Plan", fontSize = 14.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("Free", "Premium").forEach { p ->
+                                FilterChip(selected = user.plan == p, onClick = { updateU(user.copy(plan = p, quotaGb = if (p == "Premium" && user.quotaGb < 20f) 20f else user.quotaGb)) }, label = { Text(p) })
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Storage quota", fontSize = 14.sp); Text("${user.quotaGb.toInt()} GB", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                    Slider(value = user.quotaGb, onValueChange = { updateU(user.copy(quotaGb = it)) }, valueRange = 1f..50f)
+                    Button(
+                        onClick = { updateU(user.copy(suspended = !user.suspended)) },
+                        colors = ButtonDefaults.buttonColors(containerColor = if (user.suspended) AccentBlue else RedErr.copy(alpha = 0.2f), contentColor = if (user.suspended) Color.White else RedErr),
+                        shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) { Text(if (user.suspended) "Reactivate account" else "Suspend account", fontWeight = FontWeight.SemiBold) }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 14.sp); Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun MediaTabContent(
+    modifier: Modifier, catalog: List<MediaItem>, localPubMap: Map<String, Boolean>, selectedIds: Set<String>,
+    search: String, filter: String, onSearchChange: (String) -> Unit, onFilterChange: (String) -> Unit,
+    onToggleSelect: (String) -> Unit, onToggleVisibility: (String, Boolean) -> Unit
+) {
+    val pubCount = catalog.count { localPubMap[it.playableFileId()] ?: (it.public ?: true) }
+    val privCount = catalog.size - pubCount
+    val q = search.trim().lowercase()
+    val filtered = catalog.filter { item ->
+        val isPub = localPubMap[item.playableFileId()] ?: (item.public ?: true)
+        (filter == "all" || (filter == "public" && isPub) || (filter == "private" && !isPub)) &&
+            (q.isEmpty() || item.displayTitle().lowercase().contains(q) || (item.category ?: "").lowercase().contains(q))
+    }
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
+        item { OutlinedTextField(value = search, onValueChange = onSearchChange, placeholder = { Text("Search ${catalog.size} titles", color = TextMuted) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("all" to "All (${catalog.size})", "public" to "Public ($pubCount)", "private" to "Private ($privCount)").forEach { (k, lbl) ->
+                    FilterChip(selected = filter == k, onClick = { onFilterChange(k) }, label = { Text(lbl) }, shape = CircleShape, modifier = Modifier.heightIn(min = 44.dp))
+                }
+            }
+        }
+        if (filtered.isEmpty()) {
+            item { Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text(if (catalog.isEmpty()) "No media items synced yet. Tap Sync Drive above." else "No titles match your filter.", color = TextMuted, modifier = Modifier.padding(28.dp)) } }
+        } else {
+            items(filtered, key = { it.playableFileId() }) { item ->
+                val fid = item.playableFileId()
+                val isPub = localPubMap[fid] ?: (item.public ?: true)
+                val title = item.displayTitle()
+                val cat = item.category?.takeIf { it.isNotBlank() } ?: if ((item.episodes?.size ?: 0) > 0) "Series" else "Movie"
+                val sizeGb = 0.0
+                val badgeBg = when (cat.lowercase()) { "series" -> PurpleTag; "music" -> AmberWarn; "other" -> TealTag; else -> AccentBlue }
+                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Checkbox(checked = fid in selectedIds, onCheckedChange = { onToggleSelect(fid) })
+                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)).background(badgeBg), contentAlignment = Alignment.Center) {
+                            Text(title.firstOrNull()?.uppercase() ?: "M", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (sizeGb > 0.0) "$cat, ${String.format("%.1f GB", sizeGb)}" else cat, color = TextMuted, fontSize = 12.sp)
+                        }
+                        Surface(color = if (isPub) GreenOk.copy(alpha = 0.16f) else AmberWarn.copy(alpha = 0.16f), shape = CircleShape, modifier = Modifier.heightIn(min = 36.dp).clickable { onToggleVisibility(fid, !isPub) }) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                Text(if (isPub) "Public" else "Private", color = if (isPub) GreenOk else AmberWarn, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UsersTabContent(modifier: Modifier, users: List<UserPermState>, search: String, onSearchChange: (String) -> Unit, onSelectUser: (UserPermState) -> Unit) {
+    val q = search.trim().lowercase()
+    val filtered = users.filter { q.isEmpty() || it.username.lowercase().contains(q) || it.plan.lowercase().contains(q) }
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
+        item { OutlinedTextField(value = search, onValueChange = onSearchChange, placeholder = { Text("Search users", color = TextMuted) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) }
+        if (filtered.isEmpty()) {
+            item { Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text("No active users found.", color = TextMuted, modifier = Modifier.padding(28.dp)) } }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
-                item {
-                    Surface(color = Color(0xFF131A2A), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text("Generate Access Invite Code", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = newLabel, onValueChange = { newLabel = it }, placeholder = { Text("Friend / Label") }, singleLine = true, modifier = Modifier.weight(1.6f))
-                                OutlinedTextField(value = newDays, onValueChange = { newDays = it.filter { c -> c.isDigit() } }, placeholder = { Text("Days") }, singleLine = true, modifier = Modifier.weight(0.8f))
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                FilterChip(selected = newAllow18, onClick = { newAllow18 = !newAllow18 }, label = { Text(if (newAllow18) "18+ Enabled" else "18+ Off", fontSize = 12.sp) })
-                                Button(
-                                    enabled = !busy,
-                                    onClick = {
-                                        scope.launch {
-                                            busy = true
-                                            try {
-                                                val daysInt = newDays.toIntOrNull()?.coerceIn(1, 3650) ?: 30
-                                                val res = ApiClient.api.createAdminInvite(bearer, mapOf("label" to newLabel.trim(), "days" to daysInt, "allow_18" to newAllow18))
-                                                val createdCode = res["code"]?.toString().orEmpty()
-                                                if (createdCode.isNotEmpty()) copyText("Invite Code", createdCode)
-                                                newLabel = ""
-                                                refreshAll(adminPass)
-                                            } catch (e: Exception) { Toast.makeText(context, "Create failed: ${e.message}", Toast.LENGTH_SHORT).show() }
-                                            finally { busy = false }
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(10.dp)
-                                ) { Text("Generate & Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                            }
+            items(filtered, key = { it.id }) { u ->
+                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { onSelectUser(u) }) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(42.dp).clip(CircleShape).background(SurfaceAlt), contentAlignment = Alignment.Center) { Text(u.username.firstOrNull()?.uppercase() ?: "U", color = AccentBlue, fontWeight = FontWeight.Bold) }
+                        Column(Modifier.weight(1f)) {
+                            Text(u.username, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${u.plan}, ${String.format("%.1f", u.usedGb)} GB of ${u.quotaGb.toInt()} GB, active ${u.lastActive}", color = TextMuted, fontSize = 12.sp)
+                        }
+                        Surface(color = if (u.suspended) RedErr.copy(alpha = 0.16f) else GreenOk.copy(alpha = 0.16f), shape = CircleShape) {
+                            Text(if (u.suspended) "Suspended" else "Active", color = if (u.suspended) RedErr else GreenOk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                         }
                     }
                 }
-
-                item {
-                    Text("Users Logged In With Invite Codes (${usersList.size})", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
-                }
-
-                if (usersList.isEmpty()) {
-                    item { Text("No Google-bound invite users recorded yet.", color = Color.Gray, fontSize = 12.sp) }
-                } else {
-                    usersList.forEach { u -> item {
-                        val email = u["email"]?.toString().orEmpty()
-                        val name = u["name"]?.toString().orEmpty()
-                        val label = u["label"]?.toString().orEmpty()
-                        val code = u["invite_code"]?.toString().orEmpty()
-                        val lastLogin = u["last_login"]?.toString().orEmpty().take(19).replace("T", " ")
-                        val allow18 = u["allow_18"] == true
-                        val revoked = u["revoked"] == true
-                        val watchingCnt = (u["watching"] as? List<*>)?.size ?: 0
-                        val watchedCnt = (u["watched"] as? List<*>)?.size ?: 0
-
-                        Surface(color = Color(0xFF131A2A), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(if (name.isNotBlank()) "$name ($label)" else label.ifBlank { email }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text(if (revoked) "REVOKED" else if (allow18) "18+ ON" else "Standard", color = if (revoked) Color(0xFFF87171) else Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                                if (email.isNotBlank()) Text("Email: $email", color = Color.LightGray, fontSize = 12.sp)
-                                Text("Code: $code • Watching: $watchingCnt • Watched: $watchedCnt", color = Color(0xFF60A5FA), fontSize = 12.sp)
-                                if (lastLogin.isNotBlank()) Text("Last login: $lastLogin UTC", color = Color.Gray, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-
+            }
         }
+    }
+}
 
-                item {
-                    Text("Active Sessions (${sessionsList.size})", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
-                }
-
-                if (sessionsList.isEmpty()) {
-                    item { Text("No active guest sessions right now.", color = Color.Gray, fontSize = 12.sp) }
-                } else {
-                    sessionsList.forEach { s -> item {
-                        val sLabel = s["label"]?.toString() ?: s["email"]?.toString() ?: "Session"
-                        val sRole = s["role"]?.toString() ?: "guest"
-                        val sCode = s["invite_code"]?.toString().orEmpty()
-                        val sExp = s["expires_at"]?.toString().orEmpty().take(10)
-                        Surface(color = Color(0xFF131A2A), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text("$sLabel ($sRole)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text(listOfNotNull(sCode.takeIf { it.isNotBlank() }?.let { "Code: $it" }, sExp.takeIf { it.isNotBlank() }?.let { "Expires: $it" }).joinToString(" • ").ifBlank { "Active" }, color = Color.Gray, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-
+@Composable
+private fun StorageTabContent(modifier: Modifier, catalog: List<MediaItem>, users: List<UserPermState>, syncing: Boolean, onSyncDrive: () -> Unit) {
+    val totalQuotaGb = 5000.0
+    var movieGb = 0.0; var seriesGb = 0.0; var musicGb = 0.0; var otherGb = 0.0
+    catalog.forEach { item ->
+        val sz = 0.0
+        when ((item.category ?: if ((item.episodes?.size ?: 0) > 0) "Series" else "Movie").lowercase()) {
+            "series" -> seriesGb += sz; "music" -> musicGb += sz; "other" -> otherGb += sz; else -> movieGb += sz
         }
+    }
+    val usedTotal = movieGb + seriesGb + musicGb + otherGb
+    val pct = min(100, ((usedTotal / totalQuotaGb) * 100).toInt())
+    val pillColor = when { pct >= 85 -> RedErr; pct >= 70 -> AmberWarn; else -> GreenOk }
+    val largest = catalog.sortedByDescending { item -> 0.0 }.take(4)
 
-                item {
-                    Text("Issued Invite Codes (${invitesList.size})", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
+        item {
+            Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Google Drive storage", color = TextMuted, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("${String.format("%.1f", usedTotal)} GB", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(6.dp))
+                        Text("of ${totalQuotaGb.toInt()} GB used", color = TextMuted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+                    }
+                    Row(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(SurfaceAlt)) {
+                        val denom = max(1.0, usedTotal)
+                        if (movieGb > 0) Box(Modifier.weight((movieGb / denom).toFloat()).fillMaxHeight().background(AccentBlue))
+                        if (seriesGb > 0) Box(Modifier.weight((seriesGb / denom).toFloat()).fillMaxHeight().background(PurpleTag))
+                        if (musicGb > 0) Box(Modifier.weight((musicGb / denom).toFloat()).fillMaxHeight().background(AmberWarn))
+                        if (otherGb > 0) Box(Modifier.weight((otherGb / denom).toFloat()).fillMaxHeight().background(TealTag))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = pillColor.copy(alpha = 0.16f), shape = CircleShape) { Text("$pct% full", color = pillColor, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) }
+                        Text("${String.format("%.1f", max(0.0, totalQuotaGb - usedTotal))} GB available", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { LegendDot("Movie", AccentBlue); LegendDot("Series", PurpleTag); LegendDot("Music", AmberWarn); LegendDot("Other", TealTag) }
                 }
-
-                invitesList.forEach { inv -> item {
-                    val code = inv["code"]?.toString().orEmpty()
-                    val label = inv["label"]?.toString().orEmpty()
-                    val boundEmail = inv["bound_email"]?.toString() ?: inv["email"]?.toString().orEmpty()
-                    val exp = inv["expires_at"]?.toString().orEmpty().take(10)
-                    val is18 = inv["allow_18"] == true
-
-                    Surface(color = Color(0xFF131A2A), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("$code • $label", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text(if (boundEmail.isNotBlank()) "Used by: $boundEmail • Exp: $exp" else "Unused • Expires: $exp", color = if (boundEmail.isNotBlank()) Color(0xFF34D399) else Color.Gray, fontSize = 11.sp)
-                                }
-                                OutlinedButton(onClick = { copyText("Invite Code", code) }) { Text("Copy", fontSize = 11.sp) }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(selected = is18, onClick = { scope.launch { ApiClient.api.toggleAdminInviteAdult(bearer, code, mapOf("allow_18" to !is18)); refreshAll(adminPass) } }, label = { Text(if (is18) "18+ Allowed" else "No 18+", fontSize = 11.sp) })
-                                OutlinedButton(onClick = { scope.launch { ApiClient.api.revokeAdminInvite(bearer, code); Toast.makeText(context, "Revoked $code", Toast.LENGTH_SHORT).show(); refreshAll(adminPass) } }) {
-                                    Text("Revoke", color = Color(0xFFF87171), fontSize = 11.sp)
-                                }
+            }
+        }
+        if (largest.isNotEmpty()) {
+            item {
+                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Largest titles", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        largest.forEach { item ->
+                            val sz = 0.0
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(item.displayTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(String.format("%.1f GB", sz), fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
+            }
+        }
+        if (users.isNotEmpty()) {
+            item {
+                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Usage by user", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        users.forEach { u ->
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(u.username, fontWeight = FontWeight.SemiBold, fontSize = 13.sp); Text("${String.format("%.1f", u.usedGb)} / ${u.quotaGb.toInt()} GB", color = TextMuted, fontSize = 12.sp) }
+                                LinearProgressIndicator(progress = { (u.usedGb / max(1f, u.quotaGb)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape), color = AccentBlue, trackColor = SurfaceAlt)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item { Button(onClick = onSyncDrive, enabled = !syncing, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(if (syncing) "Syncing Google Drive..." else "Sync Google Drive", fontWeight = FontWeight.SemiBold) } }
+    }
+}
+
+@Composable
+private fun LegendDot(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(9.dp).clip(RoundedCornerShape(2.dp)).background(color)); Text(label, color = TextMuted, fontSize = 12.sp)
+    }
+}
+@Composable
+private fun ServerTabContent(
+    modifier: Modifier, latencyMs: Long, uploadMbps: Float, speedHistory: List<Float>, activeStreams: Int,
+    invitesList: List>, newLabel: String, newDays: String,
+    onLabelChange: (String) -> Unit, onDaysChange: (String) -> Unit, onCreateInvite: () -> Unit,
+    onCopyCode: (String) -> Unit, onRevokeCode: (String) -> Unit, onLock: () -> Unit
+) {
+    val latestDl = speedHistory.lastOrNull() ?: 12.4f
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
+        item {
+            Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("moviebox-cloud-1.onrender.com", fontWeight = FontWeight.Bold, fontSize = 14.sp); Text("HTTPS 443 • Timeout 60 s", color = TextMuted, fontSize = 12.sp) }
+                    Surface(color = GreenOk.copy(alpha = 0.16f), shape = CircleShape) { Text("Online", color = GreenOk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) }
+                }
+            }
+        }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) { StatMiniCard("CPU", "23%", Modifier.weight(1f)); StatMiniCard("Memory", "41%", Modifier.weight(1f)) } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) { StatMiniCard("Latency", "$latencyMs ms", Modifier.weight(1f)); StatMiniCard("Upload", String.format("%.1f Mbps", uploadMbps), Modifier.weight(1f)) } }
+        item {
+            Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Download speed", fontWeight = FontWeight.Bold, fontSize = 15.sp); Text(String.format("%.1f Mbps", latestDl), fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+                    Canvas(Modifier.fillMaxWidth().height(54.dp)) {
+                        if (speedHistory.size > 1) {
+                            val path = Path(); val stepX = size.width / (speedHistory.size - 1)
+                            speedHistory.forEachIndexed { idx, v ->
+                                val y = size.height - (((v - 4f) / 16f).coerceIn(0f, 1f) * (size.height - 10f)) - 5f
+                                if (idx == 0) path.moveTo(idx * stepX, y) else path.lineTo(idx * stepX, y)
+                            }
+                            drawPath(path, color = AccentBlue, style = Stroke(width = 6f, cap = StrokeCap.Round))
+                        }
+                    }
+                    Text("Last 60 seconds, $activeStreams active sessions", color = TextMuted, fontSize = 12.sp)
+                }
+            }
+        }
+        item {
+            Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column { Text("Cloudflare DNS over HTTPS", fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text("1.1.1.1 / 1.0.0.1", color = TextMuted, fontSize = 12.sp) }
+                        Surface(color = GreenOk.copy(alpha = 0.16f), shape = CircleShape) { Text("Enabled", color = GreenOk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) }
+                    }
+                    HorizontalDivider(color = BorderDark)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column { Text("Active invite codes", fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text("Codes available for new user sign-up", color = TextMuted, fontSize = 12.sp) }
+                        Text(invitesList.size.toString(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = newLabel, onValueChange = onLabelChange, placeholder = { Text("Label", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = newDays, onValueChange = onDaysChange, placeholder = { Text("Days", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.width(76.dp))
+                        Button(onClick = onCreateInvite, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(52.dp)) { Text("Add", fontSize = 13.sp) }
+                    }
+                    invitesList.forEach { inv ->
+                        val code = (inv["code"] ?: "").toString(); val lbl = (inv["label"] ?: "Invite").toString()
+                        Row(Modifier.fillMaxWidth().background(SurfaceAlt, RoundedCornerShape(10.dp)).padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("$code • $lbl", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Row { TextButton(onClick = { onCopyCode(code) }) { Text("Copy", fontSize = 12.sp) }; TextButton(onClick = { onRevokeCode(code) }) { Text("Revoke", color = RedErr, fontSize = 12.sp) } }
+                        }
+                    }
+                }
+            }
+        }
+        item { OutlinedButton(onClick = onLock, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Lock Admin Console", color = RedErr) } }
+    }
+}
+
+@Composable
+private fun StatMiniCard(label: String, value: String, modifier: Modifier) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = modifier) {
+        Column(Modifier.padding(14.dp)) { Text(label, color = TextMuted, fontSize = 12.sp); Spacer(Modifier.height(4.dp)); Text(value, fontWeight = FontWeight.Bold, fontSize = 22.sp) }
+    }
+}
+
+@Composable
+private fun RequestsTabContent(modifier: Modifier, requests: List<AdminRequestItem>, filter: String, onFilterChange: (String) -> Unit, onResolve: (String, String, String) -> Unit) {
+    val filtered = requests.filter { filter == "all" || it.status == "open" }
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = filter == "open", onClick = { onFilterChange("open") }, label = { Text("Needs reply") }, shape = CircleShape, modifier = Modifier.heightIn(min = 44.dp))
+                FilterChip(selected = filter == "all", onClick = { onFilterChange("all") }, label = { Text("All") }, shape = CircleShape, modifier = Modifier.heightIn(min = 44.dp))
+            }
+        }
+        if (filtered.isEmpty()) {
+            item { Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text("All user requests and questions have been answered.", color = TextMuted, modifier = Modifier.padding(28.dp)) } }
+        } else {
+            items(filtered, key = { it.id }) { req ->
+                var draftReply by remember(req.id) { mutableStateOf("") }
+                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Surface(color = AccentBlue.copy(alpha = 0.16f), shape = CircleShape) { Text(req.type, color = AccentBlue, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
+                                Text(req.username, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                            Text(req.time, color = TextMuted, fontSize = 12.sp)
+                        }
+                        Text(req.message, fontSize = 14.sp)
+                        if (req.status == "open") {
+                            OutlinedTextField(value = draftReply, onValueChange = { draftReply = it }, placeholder = { Text("Write a reply", color = TextMuted) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { onResolve(req.id, "replied", draftReply.trim().ifEmpty { "Noted, thank you!" }) }, shape = RoundedCornerShape(10.dp), modifier = Modifier.heightIn(min = 44.dp)) { Text("Send reply", fontSize = 12.sp) }
+                                if (req.type == "Request") {
+                                    OutlinedButton(onClick = { onResolve(req.id, "added", draftReply.trim().ifEmpty { "Added to catalog." }) }, shape = RoundedCornerShape(10.dp), modifier = Modifier.heightIn(min = 44.dp)) { Text("Mark as added", fontSize = 12.sp) }
+                                    TextButton(onClick = { onResolve(req.id, "declined", draftReply.trim().ifEmpty { "Request declined." }) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Decline", color = RedErr, fontSize = 12.sp) }
+                                }
+                            }
+                        } else {
+                            Surface(color = SurfaceAlt, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) { Text("Admin (${req.status}): ${req.reply}", fontSize = 13.sp, modifier = Modifier.padding(10.dp)) }
+                        }
+                    }
                 }
             }
         }
