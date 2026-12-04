@@ -27,7 +27,9 @@ data class EpisodeItem(
     val title: String? = null,
     val name: String? = null,
     val season: Int? = 1,
-    val episode: Int? = 1
+    val episode: Int? = 1,
+    val size: Long? = null,
+    @SerializedName("size_bytes") val sizeBytes: Long? = null
 )
 data class MediaItem(
     val id: String = "",
@@ -46,8 +48,14 @@ data class MediaItem(
     val tags: List<String>? = emptyList(),
     val episodes: List<EpisodeItem>? = emptyList(),
     val public: Boolean? = true,
-    @SerializedName("is_adult") val isAdult: Boolean? = false
+    @SerializedName("is_adult") val isAdult: Boolean? = false,
+    val size: Long? = null,
+    @SerializedName("size_bytes") val sizeBytes: Long? = null
 ) {
+    fun resolvedSizeBytes(): Long {
+        val epTotal = episodes?.sumOf { it.sizeBytes ?: it.size ?: 0L } ?: 0L
+        return if (epTotal > 0L) epTotal else (sizeBytes ?: size ?: 0L)
+    }
     fun displayTitle(): String = (title ?: name ?: "Untitled").trim()
     fun displayOverview(): String = (overview ?: description ?: "").trim()
     fun displayPoster(): String? {

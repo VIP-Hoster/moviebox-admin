@@ -156,6 +156,7 @@ fun AdminControlApp() {
                         }
                         else -> emptyList()
                     }
+                    (ov["storage"] as? Map<String, Any?>)?.let { driveStorageMap = it }
                     val rawSess = ov["sessions"]
                     sessionsList = when (rawSess) {
                         is List<*> -> rawSess.mapNotNull { it as? Map<String, Any?> }
@@ -304,7 +305,7 @@ fun AdminControlApp() {
                     }
                 })
             1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
-            2 -> StorageTabContent(Modifier.padding(innerPad), catalog, userStates, syncing) {
+            2 -> StorageTabContent(Modifier.padding(innerPad), catalog, driveStorageMap, syncing) {
                 scope.launch { syncing = true; try { ApiClient.api.adminSync(bearer); toast("Sync started"); refreshAll(adminPass) } catch (_: Exception) {}; syncing = false }
             }
             3 -> ServerTabContent(Modifier.padding(innerPad), lastLatencyMs, uploadMbps, speedHistory, sessionsList.size, invitesList, newInviteLabel, newInviteDays,
@@ -441,77 +442,131 @@ private fun UsersTabContent(modifier: Modifier, users: List<UserPermState>, sear
 }
 
 @Composable
-private fun StorageTabContent(modifier: Modifier, catalog: List<MediaItem>, users: List<UserPermState>, syncing: Boolean, onSyncDrive: () -> Unit) {
-    val totalQuotaGb = 5000.0
-    var movieGb = 0.0; var seriesGb = 0.0; var musicGb = 0.0; var otherGb = 0.0
+private fun formatStorageBytes(bytes: Long): String {
+    val safe = max(0L, bytes)
+    val mb = safe / (1024.0 * 1024.0)
+    val gb = safe / (1024.0 * 1024.0 * 1024.0)
+    val tb = safe / (1024.0 * 1024.0 * 1024.0 * 1024.0)
+    return when {
+        gb < 1.0 -> "${String.format("%.0f", mb)} MB"
+        gb < 1000.0 -> "${String.format("%.1f", gb)} GB"
+        else -> "${String.format("%.2f", tb)} TB"
+    }
+}
+
+@Composable
+private fun StorageTabContent(
+    modifier: Modifier = Modifier,
+    catalog: List<MediaItem>,
+    storageInfo: Map<String, Any?>,
+    syncing: Boolean,
+    onSyncDrive: () -> Unit
+) {
+    val quotaBytes = (storageInfo["quota_bytes"] as? Number)?.toLong()?.takeIf { it > 0L }
+        ?: (5L * 1024L * 1024L * 1024L * 1024L)
+    val accountUsageBytes = (storageInfo["account_usage_bytes"] as? Number)?.toLong() ?: 0L
+    val lastSynced = (storageInfo["last_synced"] as? String).orEmpty()
+
+    var movieBytes = 0L
+    var seriesBytes = 0L
+    var musicBytes = 0L
+    var otherBytes = 0L
+
     catalog.forEach { item ->
-        val sz = 0.0
-        when ((item.category ?: if ((item.episodes?.size ?: 0) > 0) "Series" else "Movie").lowercase()) {
-            "series" -> seriesGb += sz; "music" -> musicGb += sz; "other" -> otherGb += sz; else -> movieGb += sz
+        val sz = item.resolvedSizeBytes()
+        val cat = (item.category ?: if ((item.episodes?.size ?: 0) > 0) "Series" else "Movie").lowercase()
+        when {
+            cat.contains("series") || cat.contains("anime") -> seriesBytes += sz
+            cat.contains("music") || cat.contains("audio") -> musicBytes += sz
+            cat.contains("other") -> otherBytes += sz
+            else -> movieBytes += sz
         }
     }
-    val usedTotal = movieGb + seriesGb + musicGb + otherGb
-    val pct = min(100, ((usedTotal / totalQuotaGb) * 100).toInt())
-    val pillColor = when { pct >= 85 -> RedErr; pct >= 70 -> AmberWarn; else -> GreenOk }
-    val largest = catalog.sortedByDescending { item -> 0.0 }.take(4)
 
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
+    val usedBytes = movieBytes + seriesBytes + musicBytes + otherBytes
+    val pct = min(100, ((usedBytes.toDouble() / quotaBytes.toDouble()) * 100.0).toInt())
+    val pillColor = when {
+        pct >= 85 -> RedErr
+        pct >= 70 -> AmberWarn
+        else -> GreenOk
+    }
+    val largest = catalog
+        .filter { it.resolvedSizeBytes() > 0L }
+        .sortedByDescending { it.resolvedSizeBytes() }
+        .take(5)
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 14.dp, bottom = 100.dp)
+    ) {
         item {
             Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Google Drive storage", color = TextMuted, fontSize = 12.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Google Drive storage", color = TextMuted, fontSize = 12.sp)
+                        if (lastSynced.isNotBlank()) {
+                            Text("Synced $lastSynced", color = TextMuted, fontSize = 11.sp)
+                        }
+                    }
                     Row(verticalAlignment = Alignment.Bottom) {
-                        Text("${String.format("%.1f", usedTotal)} GB", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        Text(formatStorageBytes(usedBytes), fontSize = 28.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.width(6.dp))
-                        Text("of ${totalQuotaGb.toInt()} GB used", color = TextMuted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+                        Text("of ${formatStorageBytes(quotaBytes)} used", color = TextMuted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+                    }
+                    if (accountUsageBytes > 0L) {
+                        Text("Drive account total: ${formatStorageBytes(accountUsageBytes)}", color = TextMuted, fontSize = 12.sp)
                     }
                     Row(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(SurfaceAlt)) {
-                        val denom = max(1.0, usedTotal)
-                        if (movieGb > 0) Box(Modifier.weight((movieGb / denom).toFloat()).fillMaxHeight().background(AccentBlue))
-                        if (seriesGb > 0) Box(Modifier.weight((seriesGb / denom).toFloat()).fillMaxHeight().background(PurpleTag))
-                        if (musicGb > 0) Box(Modifier.weight((musicGb / denom).toFloat()).fillMaxHeight().background(AmberWarn))
-                        if (otherGb > 0) Box(Modifier.weight((otherGb / denom).toFloat()).fillMaxHeight().background(TealTag))
+                        val denom = max(1.0, usedBytes.toDouble())
+                        if (movieBytes > 0L) Box(Modifier.weight((movieBytes / denom).toFloat()).fillMaxHeight().background(AccentBlue))
+                        if (seriesBytes > 0L) Box(Modifier.weight((seriesBytes / denom).toFloat()).fillMaxHeight().background(PurpleTag))
+                        if (musicBytes > 0L) Box(Modifier.weight((musicBytes / denom).toFloat()).fillMaxHeight().background(AmberWarn))
+                        if (otherBytes > 0L) Box(Modifier.weight((otherBytes / denom).toFloat()).fillMaxHeight().background(TealTag))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Surface(color = pillColor.copy(alpha = 0.16f), shape = CircleShape) { Text("$pct% full", color = pillColor, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) }
-                        Text("${String.format("%.1f", max(0.0, totalQuotaGb - usedTotal))} GB available", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Surface(color = pillColor.copy(alpha = 0.16f), shape = CircleShape) {
+                            Text("$pct% full", color = pillColor, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
+                        }
+                        Text("${formatStorageBytes(max(0L, quotaBytes - usedBytes))} available", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { LegendDot("Movie", AccentBlue); LegendDot("Series", PurpleTag); LegendDot("Music", AmberWarn); LegendDot("Other", TealTag) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        LegendDot("Movie", AccentBlue)
+                        LegendDot("Series", PurpleTag)
+                        LegendDot("Music", AmberWarn)
+                        LegendDot("Other", TealTag)
+                    }
                 }
             }
         }
-        if (largest.isNotEmpty()) {
-            item {
-                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Largest titles", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        item {
+            Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Largest titles", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    if (largest.isEmpty()) {
+                        Text("Sync Drive to compute title sizes", color = TextMuted, fontSize = 13.sp)
+                    } else {
                         largest.forEach { item ->
-                            val sz = 0.0
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(item.displayTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text(String.format("%.1f GB", sz), fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.width(8.dp))
+                                Text(formatStorageBytes(item.resolvedSizeBytes()), fontWeight = FontWeight.SemiBold, color = AccentBlue)
                             }
                         }
                     }
                 }
             }
         }
-        if (users.isNotEmpty()) {
-            item {
-                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Usage by user", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        users.forEach { u ->
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(u.username, fontWeight = FontWeight.SemiBold, fontSize = 13.sp); Text("${String.format("%.1f", u.usedGb)} / ${u.quotaGb.toInt()} GB", color = TextMuted, fontSize = 12.sp) }
-                                LinearProgressIndicator(progress = { (u.usedGb / max(1f, u.quotaGb)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape), color = AccentBlue, trackColor = SurfaceAlt)
-                            }
-                        }
-                    }
-                }
+        item {
+            Button(
+                onClick = onSyncDrive,
+                enabled = !syncing,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Text(if (syncing) "Syncing Google Drive..." else "Sync Google Drive", fontWeight = FontWeight.SemiBold)
             }
         }
-        item { Button(onClick = onSyncDrive, enabled = !syncing, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(if (syncing) "Syncing Google Drive..." else "Sync Google Drive", fontWeight = FontWeight.SemiBold) } }
     }
 }
 
