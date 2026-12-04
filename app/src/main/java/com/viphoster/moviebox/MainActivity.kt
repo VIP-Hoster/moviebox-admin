@@ -336,7 +336,7 @@ fun AdminControlApp() {
                         }
                     }
                 )
-1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
+                1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
             2 -> StorageTabContent(Modifier.padding(innerPad), catalog, driveStorageMap, syncing) {
                 scope.launch { syncing = true; try { ApiClient.api.adminSync(bearer); toast("Sync started"); refreshAll(adminPass) } catch (_: Exception) {}; syncing = false }
             }
@@ -405,7 +405,7 @@ private fun MediaTabContent(
     onSelectedIdsChange: (Set<String>) -> Unit,
     onSetVisibilityBulk: (List<String>, Boolean) -> Unit
 ) {
-    var selectedType by rememberSaveable { mutableStateOf("all") }
+    var selectedType by remember { mutableStateOf("all") }
     val haptics = LocalHapticFeedback.current
     val baseVc = LocalViewConfiguration.current
     val vc450 = remember(baseVc) {
