@@ -102,6 +102,7 @@ fun AdminControlApp() {
 
     var invitesList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
     var sessionsList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var driveStorageMap by remember { mutableStateOf>(emptyMap()) }
     var userSearch by remember { mutableStateOf("") }
     var userStates by remember { mutableStateOf<List<UserPermState>>(emptyList()) }
     var editingUser by remember { mutableStateOf<UserPermState?>(null) }
