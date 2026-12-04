@@ -306,37 +306,37 @@ fun AdminControlApp() {
     ) { innerPad ->
         when (selectedTab) {
             0 -> MediaTabContent(
-                    modifier = Modifier.padding(innerPad),
-                    catalog = catalog,
-                    localPubMap = localPubMap,
-                    selectedIds = selectedIds,
-                    search = mediaSearch,
-                    filter = mediaFilter,
-                    onSearchChange = { mediaSearch = it },
-                    onFilterChange = { mediaFilter = it },
-                    onSelectedIdsChange = { selectedIds = it },
-                    onSetVisibilityBulk = { fids, nextPub ->
-                        if (fids.isEmpty()) return@MediaTabContent
-                        val prev = fids.associateWith { fid ->
-                            localPubMap[fid] ?: (catalog.firstOrNull { it.playableFileId() == fid }?.public ?: true)
-                        }
-                        localPubMap = localPubMap + fids.associateWith { nextPub }
-                        selectedIds = emptySet()
-                        scope.launch {
-                            try {
-                                fids.forEach { fid ->
-                                    ApiClient.api.setMediaVisibility(bearer, fid, mapOf("public" to nextPub))
-                                }
-                                val lbl = if (nextPub) "public" else "private"
-                                toast(if (fids.size == 1) "1 title is now $lbl." else "${fids.size} titles are now $lbl.")
-                            } catch (_: Exception) {
-                                localPubMap = localPubMap + prev
-                                toast("Couldn't update. Try again.")
+                modifier = Modifier.padding(innerPad),
+                catalog = catalog,
+                localPubMap = localPubMap,
+                selectedIds = selectedIds,
+                search = mediaSearch,
+                filter = mediaFilter,
+                onSearchChange = { mediaSearch = it },
+                onFilterChange = { mediaFilter = it },
+                onSelectedIdsChange = { selectedIds = it },
+                onSetVisibilityBulk = { fids, nextPub ->
+                    if (fids.isEmpty()) return@MediaTabContent
+                    val prev = fids.associateWith { fid ->
+                        localPubMap[fid] ?: (catalog.firstOrNull { it.playableFileId() == fid }?.public ?: true)
+                    }
+                    localPubMap = localPubMap + fids.associateWith { nextPub }
+                    selectedIds = emptySet()
+                    scope.launch {
+                        try {
+                            fids.forEach { fid ->
+                                ApiClient.api.setMediaVisibility(bearer, fid, mapOf("public" to nextPub))
                             }
+                            val lbl = if (nextPub) "public" else "private"
+                            toast(if (fids.size == 1) "1 title is now $lbl." else "${fids.size} titles are now $lbl.")
+                        } catch (_: Exception) {
+                            localPubMap = localPubMap + prev
+                            toast("Couldn't update. Try again.")
                         }
                     }
-                )
-                1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
+                }
+            )
+            1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
             2 -> StorageTabContent(Modifier.padding(innerPad), catalog, driveStorageMap, syncing) {
                 scope.launch { syncing = true; try { ApiClient.api.adminSync(bearer); toast("Sync started"); refreshAll(adminPass) } catch (_: Exception) {}; syncing = false }
             }
@@ -458,6 +458,7 @@ private fun MediaTabContent(
         }
     }
     val selMode = selectedIds.isNotEmpty()
+
     CompositionLocalProvider(LocalViewConfiguration provides vc450) {
         LazyColumn(
             modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -600,6 +601,33 @@ private fun MediaTabContent(
                                     Text(if (isPub) "Public" else "Private", color = if (isPub) Color(0xFF052E16) else Color(0xFF451A03), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsersTabContent(modifier: Modifier, users: List<UserPermState>, search: String, onSearchChange: (String) -> Unit, onSelectUser: (UserPermState) -> Unit) {
+    val q = search.trim().lowercase()
+    val filtered = users.filter { q.isEmpty() || it.username.lowercase().contains(q) || it.plan.lowercase().contains(q) }
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
+        item { OutlinedTextField(value = search, onValueChange = onSearchChange, placeholder = { Text("Search users", color = TextMuted) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) }
+        if (filtered.isEmpty()) {
+            item { Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text("No active users found.", color = TextMuted, modifier = Modifier.padding(28.dp)) } }
+        } else {
+            items(filtered, key = { it.id }) { u ->
+                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { onSelectUser(u) }) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(42.dp).clip(CircleShape).background(SurfaceAlt), contentAlignment = Alignment.Center) { Text(u.username.firstOrNull()?.uppercase() ?: "U", color = AccentBlue, fontWeight = FontWeight.Bold) }
+                        Column(Modifier.weight(1f)) {
+                            Text(u.username, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${u.plan}, ${String.format("%.1f", u.usedGb)} GB of ${u.quotaGb.toInt()} GB, active ${u.lastActive}", color = TextMuted, fontSize = 12.sp)
+                        }
+                        Surface(color = if (u.suspended) RedErr.copy(alpha = 0.16f) else GreenOk.copy(alpha = 0.16f), shape = CircleShape) {
+                            Text(if (u.suspended) "Suspended" else "Active", color = if (u.suspended) RedErr else GreenOk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                         }
                     }
                 }
