@@ -335,6 +335,7 @@ fun AdminControlApp() {
                             }
                         }
                     }
+                )
                 1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
             2 -> StorageTabContent(Modifier.padding(innerPad), catalog, driveStorageMap, syncing) {
                 scope.launch { syncing = true; try { ApiClient.api.adminSync(bearer); toast("Sync started"); refreshAll(adminPass) } catch (_: Exception) {}; syncing = false }
