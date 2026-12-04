@@ -95,7 +95,7 @@ fun AdminControlApp() {
     var selectedTab by remember { mutableIntStateOf(0) }
 
     var catalog by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var localPubMap by remember { mutableStateOf>(emptyMap()) }
+    var localPubMap by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var mediaSearch by remember { mutableStateOf("") }
     var mediaFilter by remember { mutableStateOf("all") }
