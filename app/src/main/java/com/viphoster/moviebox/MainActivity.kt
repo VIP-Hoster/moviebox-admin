@@ -319,8 +319,8 @@ fun AdminControlApp() {
             }
         }
         editingUser?.let { user ->
-            ModalBottomSheet(onDismissRequest = { editingUser = null }, containerColor = SurfaceDark, contentColor = TextPrimary) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ModalBottomSheet(onDismissRequest = { editingUser = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = SurfaceDark, contentColor = TextPrimary) {
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
                             Text(user.username, fontSize = 18.sp, fontWeight = FontWeight.Bold)
