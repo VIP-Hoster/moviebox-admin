@@ -11,6 +11,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -296,16 +305,38 @@ fun AdminControlApp() {
         }
     ) { innerPad ->
         when (selectedTab) {
-            0 -> MediaTabContent(Modifier.padding(innerPad), catalog, localPubMap, selectedIds, mediaSearch, mediaFilter, { mediaSearch = it }, { mediaFilter = it },
-                { fid -> selectedIds = if (fid in selectedIds) selectedIds - fid else selectedIds + fid },
-                { fid, nextPub ->
-                    localPubMap = localPubMap + (fid to nextPub)
-                    scope.launch {
-                        try { ApiClient.api.setMediaVisibility(bearer, fid, mapOf("public" to nextPub)); toast(if (nextPub) "Set to Public" else "Set to Private") }
-                        catch (e: Exception) { localPubMap = localPubMap + (fid to !nextPub); toast("Failed: ${e.message}") }
+            0 -> MediaTabContent(
+                    modifier = Modifier.padding(innerPad),
+                    catalog = catalog,
+                    localPubMap = localPubMap,
+                    selectedIds = selectedIds,
+                    search = mediaSearch,
+                    filter = mediaFilter,
+                    onSearchChange = { mediaSearch = it },
+                    onFilterChange = { mediaFilter = it },
+                    onSelectedIdsChange = { selectedIds = it },
+                    onSetVisibilityBulk = { fids, nextPub ->
+                        if (fids.isEmpty()) return@MediaTabContent
+                        val prev = fids.associateWith { fid ->
+                            localPubMap[fid] ?: (catalog.firstOrNull { it.playableFileId() == fid }?.public ?: true)
+                        }
+                        localPubMap = localPubMap + fids.associateWith { nextPub }
+                        selectedIds = emptySet()
+                        scope.launch {
+                            try {
+                                fids.forEach { fid ->
+                                    ApiClient.api.setMediaVisibility(bearer, fid, mapOf("public" to nextPub))
+                                }
+                                val lbl = if (nextPub) "public" else "private"
+                                toast(if (fids.size == 1) "1 title is now $lbl." else "${fids.size} titles are now $lbl.")
+                            } catch (_: Exception) {
+                                localPubMap = localPubMap + prev
+                                toast("Couldn't update. Try again.")
+                            }
+                        }
                     }
-                })
-            1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
+                )
+1 -> UsersTabContent(Modifier.padding(innerPad), userStates, userSearch, { userSearch = it }, { editingUser = it })
             2 -> StorageTabContent(Modifier.padding(innerPad), catalog, driveStorageMap, syncing) {
                 scope.launch { syncing = true; try { ApiClient.api.adminSync(bearer); toast("Sync started"); refreshAll(adminPass) } catch (_: Exception) {}; syncing = false }
             }
@@ -360,80 +391,215 @@ private fun PermToggleRow(label: String, checked: Boolean, onChange: (Boolean) -
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaTabContent(
-    modifier: Modifier, catalog: List<MediaItem>, localPubMap: Map<String, Boolean>, selectedIds: Set<String>,
-    search: String, filter: String, onSearchChange: (String) -> Unit, onFilterChange: (String) -> Unit,
-    onToggleSelect: (String) -> Unit, onToggleVisibility: (String, Boolean) -> Unit
+    modifier: Modifier = Modifier,
+    catalog: List<MediaItem>,
+    localPubMap: Map<String, Boolean>,
+    selectedIds: Set<String>,
+    search: String,
+    filter: String,
+    onSearchChange: (String) -> Unit,
+    onFilterChange: (String) -> Unit,
+    onSelectedIdsChange: (Set<String>) -> Unit,
+    onSetVisibilityBulk: (List<String>, Boolean) -> Unit
 ) {
-    val pubCount = catalog.count { localPubMap[it.playableFileId()] ?: (it.public ?: true) }
-    val privCount = catalog.size - pubCount
-    val q = search.trim().lowercase()
-    val filtered = catalog.filter { item ->
-        val isPub = localPubMap[item.playableFileId()] ?: (item.public ?: true)
-        (filter == "all" || (filter == "public" && isPub) || (filter == "private" && !isPub)) &&
-            (q.isEmpty() || item.displayTitle().lowercase().contains(q) || (item.category ?: "").lowercase().contains(q))
+    var selectedType by rememberSaveable { mutableStateOf("all") }
+    val haptics = LocalHapticFeedback.current
+    val baseVc = LocalViewConfiguration.current
+    val vc450 = remember(baseVc) {
+        object : ViewConfiguration by baseVc { override val longPressTimeoutMillis: Long get() = 450L }
     }
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
-        item { OutlinedTextField(value = search, onValueChange = onSearchChange, placeholder = { Text("Search ${catalog.size} titles", color = TextMuted) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("all" to "All (${catalog.size})", "public" to "Public ($pubCount)", "private" to "Private ($privCount)").forEach { (k, lbl) ->
-                    FilterChip(selected = filter == k, onClick = { onFilterChange(k) }, label = { Text(lbl) }, shape = CircleShape, modifier = Modifier.heightIn(min = 44.dp))
+    fun typeOf(m: MediaItem): String {
+        val raw = m.category?.trim().orEmpty()
+        return if (raw.isNotEmpty()) raw else if ((m.episodes?.size ?: 0) > 0) "Series" else "Movies"
+    }
+    fun fmtSize(b: Long): String {
+        if (b <= 0L) return "Size unknown"
+        val gb = b / (1024.0 * 1024.0 * 1024.0)
+        return if (gb < 1.0) "${String.format("%.0f", maxOf(1.0, b / (1024.0 * 1024.0)))} MB"
+        else "${String.format("%.1f", gb)} GB"
+    }
+    val q = search.trim().lowercase()
+    val searchMatched = remember(catalog, q) {
+        if (q.isEmpty()) catalog
+        else catalog.filter {
+            it.displayTitle().lowercase().contains(q) ||
+                typeOf(it).lowercase().contains(q) ||
+                (it.year?.lowercase()?.contains(q) == true)
+        }
+    }
+    val types = remember(catalog) {
+        val map = LinkedHashMap<String, String>()
+        catalog.forEach { m -> val l = typeOf(m); map.putIfAbsent(l.lowercase(), l) }
+        map.values.toList()
+    }
+    LaunchedEffect(types) {
+        if (selectedType != "all" && types.none { it.equals(selectedType, true) }) selectedType = "all"
+    }
+    val typeCounts = remember(searchMatched, types) {
+        types.associateWith { t -> searchMatched.count { typeOf(it).equals(t, true) } }
+    }
+    val typeMatched = remember(searchMatched, selectedType) {
+        if (selectedType == "all") searchMatched else searchMatched.filter { typeOf(it).equals(selectedType, true) }
+    }
+    val totalPub = remember(catalog, localPubMap) {
+        catalog.count { localPubMap[it.playableFileId()] ?: (it.public ?: true) }
+    }
+    val pubCount = remember(typeMatched, localPubMap) {
+        typeMatched.count { localPubMap[it.playableFileId()] ?: (it.public ?: true) }
+    }
+    val privCount = typeMatched.size - pubCount
+    val filtered = remember(typeMatched, filter, localPubMap) {
+        typeMatched.filter { m ->
+            val pub = localPubMap[m.playableFileId()] ?: (m.public ?: true)
+            filter == "all" || (filter == "public" && pub) || (filter == "private" && !pub)
+        }
+    }
+    val selMode = selectedIds.isNotEmpty()
+    CompositionLocalProvider(LocalViewConfiguration provides vc450) {
+        LazyColumn(
+            modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(vertical = 12.dp)
+        ) {
+            item {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("Search ${catalog.size} titles", color = TextMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item(key = "t_all") {
+                        val act = selectedType == "all"
+                        FilterChip(
+                            selected = act,
+                            onClick = { selectedType = "all" },
+                            label = { Text("All (${searchMatched.size})", color = if (act) Color.White else TextPrimary, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentBlue, selectedLabelColor = Color.White, containerColor = SurfaceDark),
+                            shape = CircleShape,
+                            modifier = Modifier.heightIn(min = 38.dp)
+                        )
+                    }
+                    lazyRowItems(types, key = { "t_$it" }) { t ->
+                        val act = selectedType.equals(t, true)
+                        FilterChip(
+                            selected = act,
+                            onClick = { selectedType = t },
+                            label = { Text("$t (${typeCounts[t] ?: 0})", color = if (act) Color.White else TextPrimary, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentBlue, selectedLabelColor = Color.White, containerColor = SurfaceDark),
+                            shape = CircleShape,
+                            modifier = Modifier.heightIn(min = 38.dp)
+                        )
+                    }
                 }
             }
-        }
-        if (filtered.isEmpty()) {
-            item { Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text(if (catalog.isEmpty()) "No media items synced yet. Tap Sync Drive above." else "No titles match your filter.", color = TextMuted, modifier = Modifier.padding(28.dp)) } }
-        } else {
-            items(filtered, key = { it.playableFileId() }) { item ->
-                val fid = item.playableFileId()
-                val isPub = localPubMap[fid] ?: (item.public ?: true)
-                val title = item.displayTitle()
-                val cat = item.category?.takeIf { it.isNotBlank() } ?: if ((item.episodes?.size ?: 0) > 0) "Series" else "Movie"
-                val sizeGb = 0.0
-                val badgeBg = when (cat.lowercase()) { "series" -> PurpleTag; "music" -> AmberWarn; "other" -> TealTag; else -> AccentBlue }
-                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Checkbox(checked = fid in selectedIds, onCheckedChange = { onToggleSelect(fid) })
-                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)).background(badgeBg), contentAlignment = Alignment.Center) {
-                            Text(title.firstOrNull()?.uppercase() ?: "M", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            item {
+                LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val opts = listOf("all" to "All (${typeMatched.size})", "public" to "Public ($pubCount)", "private" to "Private ($privCount)")
+                    lazyRowItems(opts, key = { "v_${it.first}" }) { (k, lbl) ->
+                        FilterChip(
+                            selected = filter == k,
+                            onClick = { onFilterChange(k) },
+                            label = { Text(lbl, fontSize = 12.sp, maxLines = 1) },
+                            shape = CircleShape,
+                            modifier = Modifier.heightIn(min = 32.dp)
+                        )
+                    }
+                }
+            }
+            if (catalog.isNotEmpty() && totalPub == 0) {
+                item {
+                    Surface(color = AmberWarn.copy(alpha = 0.14f), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text("No public titles yet. Users without private access can't stream anything.", color = AmberWarn, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                    }
+                }
+            }
+            item {
+                if (selMode) {
+                    Surface(color = AccentBlue, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("${selectedIds.size} selected", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            Surface(color = Color.White.copy(alpha = 0.2f), shape = CircleShape, modifier = Modifier.clickable { onSetVisibilityBulk(selectedIds.toList(), true) }) {
+                                Text("Public", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                            }
+                            Surface(color = Color.White.copy(alpha = 0.2f), shape = CircleShape, modifier = Modifier.clickable { onSetVisibilityBulk(selectedIds.toList(), false) }) {
+                                Text("Private", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                            }
+                            Surface(color = Color.White.copy(alpha = 0.16f), shape = CircleShape, modifier = Modifier.clickable { onSelectedIdsChange(emptySet()) }) {
+                                Text("✕", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                            }
                         }
-                        Column(Modifier.weight(1f)) {
-                            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (sizeGb > 0.0) "$cat, ${String.format("%.1f GB", sizeGb)}" else cat, color = TextMuted, fontSize = 12.sp)
-                        }
-                        Surface(color = if (isPub) GreenOk.copy(alpha = 0.16f) else AmberWarn.copy(alpha = 0.16f), shape = CircleShape, modifier = Modifier.heightIn(min = 36.dp).clickable { onToggleVisibility(fid, !isPub) }) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                Text(if (isPub) "Public" else "Private", color = if (isPub) GreenOk else AmberWarn, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                } else if (filtered.isNotEmpty()) {
+                    Text("Press and hold a title to select several.", color = TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (filtered.isEmpty()) {
+                item {
+                    Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(if (catalog.isEmpty()) "No media items synced yet. Tap Sync Drive above." else "No titles match. Clear the search or pick another type.", color = TextMuted, fontSize = 14.sp)
+                            if (catalog.isNotEmpty()) {
+                                Button(onClick = { onSearchChange(""); selectedType = "all"; onFilterChange("all") }, shape = CircleShape) { Text("Clear filters") }
                             }
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun UsersTabContent(modifier: Modifier, users: List<UserPermState>, search: String, onSearchChange: (String) -> Unit, onSelectUser: (UserPermState) -> Unit) {
-    val q = search.trim().lowercase()
-    val filtered = users.filter { q.isEmpty() || it.username.lowercase().contains(q) || it.plan.lowercase().contains(q) }
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 14.dp)) {
-        item { OutlinedTextField(value = search, onValueChange = onSearchChange, placeholder = { Text("Search users", color = TextMuted) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) }
-        if (filtered.isEmpty()) {
-            item { Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text("No active users found.", color = TextMuted, modifier = Modifier.padding(28.dp)) } }
-        } else {
-            items(filtered, key = { it.id }) { u ->
-                Surface(color = SurfaceDark, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { onSelectUser(u) }) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(42.dp).clip(CircleShape).background(SurfaceAlt), contentAlignment = Alignment.Center) { Text(u.username.firstOrNull()?.uppercase() ?: "U", color = AccentBlue, fontWeight = FontWeight.Bold) }
-                        Column(Modifier.weight(1f)) {
-                            Text(u.username, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${u.plan}, ${String.format("%.1f", u.usedGb)} GB of ${u.quotaGb.toInt()} GB, active ${u.lastActive}", color = TextMuted, fontSize = 12.sp)
-                        }
-                        Surface(color = if (u.suspended) RedErr.copy(alpha = 0.16f) else GreenOk.copy(alpha = 0.16f), shape = CircleShape) {
-                            Text(if (u.suspended) "Suspended" else "Active", color = if (u.suspended) RedErr else GreenOk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            } else {
+                items(filtered, key = { it.playableFileId() }) { item ->
+                    val fid = item.playableFileId()
+                    val isPub = localPubMap[fid] ?: (item.public ?: true)
+                    val isSel = fid in selectedIds
+                    val title = item.displayTitle()
+                    val rawCat = typeOf(item)
+                    val dispCat = if (rawCat.equals("movies", true)) "Movie" else rawCat
+                    val yr = item.year?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "0" }
+                    val sub = listOfNotNull(dispCat, yr, fmtSize(item.resolvedSizeBytes())).joinToString(" · ")
+                    val tint = when {
+                        rawCat.contains("anime", true) -> Color(0xFFEC4899)
+                        rawCat.contains("series", true) || rawCat.contains("tv", true) -> PurpleTag
+                        rawCat.contains("music", true) || rawCat.contains("audio", true) -> AmberWarn
+                        rawCat.contains("other", true) -> TealTag
+                        else -> AccentBlue
+                    }
+                    Surface(
+                        color = if (isSel) AccentBlue.copy(alpha = 0.16f) else SurfaceDark,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().combinedClickable(
+                            onClick = { if (selMode) onSelectedIdsChange(if (isSel) selectedIds - fid else selectedIds + fid) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSelectedIdsChange(if (!selMode) setOf(fid) else if (isSel) selectedIds - fid else selectedIds + fid)
+                            }
+                        )
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (selMode) {
+                                Checkbox(checked = isSel, onCheckedChange = { c -> onSelectedIdsChange(if (c) selectedIds + fid else selectedIds - fid) })
+                            }
+                            Box(Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)).background(tint.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+                                Text(title.firstOrNull()?.uppercase() ?: "M", color = tint, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(sub, color = TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Surface(
+                                color = if (isPub) Color(0xFF86EFAC) else Color(0xFFFCD34D),
+                                shape = CircleShape,
+                                modifier = Modifier.heightIn(min = 34.dp).clickable { onSetVisibilityBulk(listOf(fid), !isPub) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                    Text(if (isPub) "Public" else "Private", color = if (isPub) Color(0xFF052E16) else Color(0xFF451A03), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }
