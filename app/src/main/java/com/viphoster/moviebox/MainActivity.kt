@@ -100,8 +100,8 @@ fun AdminControlApp() {
     var mediaSearch by remember { mutableStateOf("") }
     var mediaFilter by remember { mutableStateOf("all") }
 
-    var invitesList by remember { mutableStateOf<List>>(emptyList()) }
-    var sessionsList by remember { mutableStateOf<List>>(emptyList()) }
+    var invitesList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var sessionsList by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
     var userSearch by remember { mutableStateOf("") }
     var userStates by remember { mutableStateOf<List<UserPermState>>(emptyList()) }
     var editingUser by remember { mutableStateOf<UserPermState?>(null) }
@@ -528,7 +528,7 @@ private fun LegendDot(label: String, color: Color) {
 @Composable
 private fun ServerTabContent(
     modifier: Modifier, latencyMs: Long, uploadMbps: Float, speedHistory: List<Float>, activeStreams: Int,
-    invitesList: List>, newLabel: String, newDays: String,
+    invitesList: List<Map<String, Any?>>, newLabel: String, newDays: String,
     onLabelChange: (String) -> Unit, onDaysChange: (String) -> Unit, onCreateInvite: () -> Unit,
     onCopyCode: (String) -> Unit, onRevokeCode: (String) -> Unit, onLock: () -> Unit
 ) {
