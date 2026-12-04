@@ -344,7 +344,7 @@ fun AdminControlApp() {
                         colors = ButtonDefaults.buttonColors(containerColor = if (user.suspended) AccentBlue else RedErr.copy(alpha = 0.2f), contentColor = if (user.suspended) Color.White else RedErr),
                         shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) { Text(if (user.suspended) "Reactivate account" else "Suspend account", fontWeight = FontWeight.SemiBold) }
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(56.dp))
                 }
             }
         }
